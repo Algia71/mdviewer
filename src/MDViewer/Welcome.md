@@ -1,6 +1,6 @@
 # <img src="mdviewer:icon" width="40" height="40" align="middle" alt=""> MD Viewer
 
-A simple, compact viewer for Markdown files.
+A simple, elegant and compact viewer for Markdown files.
 
 {{ASSOC}}
 
