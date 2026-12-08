@@ -2,7 +2,8 @@
 Module:  About.c
 Notices: MD Viewer
 Purpose: "About MD Viewer" box: a banner with the icon and the program name,
-         then version, copyright, license (MIT), a short description and the
+         then version, copyright (the author's name links to the GitHub
+         repository), license (MIT), a short description and the
          Windows version and licensee, like the Windows 10 accessories. It is
          painted with the viewer's own palette, so it follows the light/dark
          theme.
@@ -12,6 +13,7 @@ Purpose: "About MD Viewer" box: a banner with the icon and the program name,
 
 
 #include "About.h"
+#include <shellapi.h>
 #include <strsafe.h>
 #include <uxtheme.h>
 #include "DarkMode.h"
@@ -23,13 +25,16 @@ Purpose: "About MD Viewer" box: a banner with the icon and the program name,
 
 #define APP_NAME      L"MD Viewer"
 #define APP_VERSION   L"1.0"
+#define APP_URL       L"https://github.com/Algia71/mdviewer"
 #define REG_WINNT     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 
 
 typedef struct {
    PCWSTR pszCaption;
    PCWSTR pszVersion;         // %s = version
-   PCWSTR pszCopyright;
+   PCWSTR pszCopyBefore;      // the copyright line: the author's name links
+   PCWSTR pszAuthor;          //   to the repository (APP_URL)
+   PCWSTR pszCopyAfter;
    PCWSTR pszDescription;
    PCWSTR pszWindows;         // %s = display version, %s = build
    PCWSTR pszLicensed;
@@ -38,7 +43,9 @@ typedef struct {
 static const ABOUTSTRINGS s_as = {
    L"About " APP_NAME,
    L"Version %s",
-   L"© 2026 Alessandro Giancane. MIT License.",   // as in nnotepad
+   L"© 2026 ",                // "© 2026 Alessandro Giancane. MIT License.",
+   L"Alessandro Giancane",    //   as in nnotepad
+   L". MIT License.",
    APP_NAME L" is a simple, elegant and compact viewer for Markdown files, "
    L"designed by Alessandro Giancane and written in C by Claude. The "
    L"interface follows the Windows light or dark theme; Ctrl+T switches it.",
@@ -52,6 +59,7 @@ typedef struct {
    const ABOUTSTRINGS* pas;
    HFONT  hfontTitle;
    HFONT  hfontText;
+   HFONT  hfontLinkHot;       // underlined, under the mouse
    HICON  hicon;
    HBRUSH hbrBack;
    int    cxIcon;
@@ -62,6 +70,10 @@ typedef struct {
    int    cyLine;
    int    cyDesc;
    int    cxClient;
+   RECT   rcLink;             // the author's name
+   BOOL   fLinkHot;
+   BOOL   fLinkDown;
+   BOOL   fTrackLeave;
    WCHAR  szVersion[64];
    WCHAR  szWindows[128];
    WCHAR  szOwner[128];
@@ -129,8 +141,9 @@ static void About_FreeGdi(PABOUTDATA pad) {
 
    if (pad->hfontTitle != NULL) DeleteObject(pad->hfontTitle);
    if (pad->hfontText  != NULL) DeleteObject(pad->hfontText);
+   if (pad->hfontLinkHot != NULL) DeleteObject(pad->hfontLinkHot);
    if (pad->hicon      != NULL) DestroyIcon(pad->hicon);
-   pad->hfontTitle = pad->hfontText = NULL;
+   pad->hfontTitle = pad->hfontText = pad->hfontLinkHot = NULL;
    pad->hicon = NULL;
 }
 
@@ -169,6 +182,9 @@ static void About_Layout(HWND hwnd, PABOUTDATA pad) {
       (UINT) nDpi);
    pad->hfontText = CreateFontIndirectW(&ncm.lfMessageFont);
    LOGFONTW lf = ncm.lfMessageFont;
+   lf.lfUnderline = TRUE;
+   pad->hfontLinkHot = CreateFontIndirectW(&lf);
+   lf.lfUnderline = FALSE;
    lf.lfHeight = -MulDiv(30, nDpi, 72);
    lf.lfWeight = FW_LIGHT;
    StringCchCopyW(lf.lfFaceName, chDIMOF(lf.lfFaceName), L"Segoe UI Light");
@@ -193,6 +209,17 @@ static void About_Layout(HWND hwnd, PABOUTDATA pad) {
    DrawTextW(hdc, pad->pas->pszDescription, -1, &rc,
       DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
    pad->cyDesc = rc.bottom - rc.top;
+
+   // The author's name, on the third line (after name and version)
+   SIZE sizeBefore, sizeAuthor;
+   GetTextExtentPoint32W(hdc, pad->pas->pszCopyBefore,
+      lstrlenW(pad->pas->pszCopyBefore), &sizeBefore);
+   GetTextExtentPoint32W(hdc, pad->pas->pszAuthor,
+      lstrlenW(pad->pas->pszAuthor), &sizeAuthor);
+   pad->rcLink.left = pad->cxIndent + sizeBefore.cx;
+   pad->rcLink.top = pad->yText + 2 * pad->cyLine;
+   pad->rcLink.right = pad->rcLink.left + sizeAuthor.cx;
+   pad->rcLink.bottom = pad->rcLink.top + pad->cyLine;
    SelectObject(hdc, hfontOld);
    ReleaseDC(hwnd, hdc);
 
@@ -259,7 +286,24 @@ static void About_Paint(HWND hwnd, HDC hdcTarget, PABOUTDATA pad) {
 
    ABOUT_LINE(APP_NAME);
    ABOUT_LINE(pad->szVersion);
-   ABOUT_LINE(pad->pas->pszCopyright);
+
+   // Copyright: the author's name is a link, underlined under the mouse
+   rc = pad->rcLink;
+   rc.left = x;
+   DrawTextW(hdc, pad->pas->pszCopyBefore, -1, &rc,
+      DT_SINGLELINE | DT_NOPREFIX);
+   SetTextColor(hdc, pctx->acr[MDC_LINK]);
+   if (pad->fLinkHot)
+      SelectObject(hdc, pad->hfontLinkHot);
+   rc = pad->rcLink;
+   DrawTextW(hdc, pad->pas->pszAuthor, -1, &rc, DT_SINGLELINE | DT_NOPREFIX);
+   SelectObject(hdc, pad->hfontText);
+   SetTextColor(hdc, pctx->acr[MDC_TEXT]);
+   SetRect(&rc, pad->rcLink.right, y, x + cx, y + pad->cyLine);
+   DrawTextW(hdc, pad->pas->pszCopyAfter, -1, &rc,
+      DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+   y += pad->cyLine;
+
    y += pad->cyLine;
    SetRect(&rc, x, y, x + cx, y + pad->cyDesc);
    DrawTextW(hdc, pad->pas->pszDescription, -1, &rc, DT_WORDBREAK | DT_NOPREFIX);
@@ -280,6 +324,15 @@ static void About_Paint(HWND hwnd, HDC hdcTarget, PABOUTDATA pad) {
 
 
 ///////////////////////////////////////////////////////////////////////////////
+
+
+static void About_SetLinkHot(HWND hwnd, PABOUTDATA pad, BOOL fHot) {
+
+   if (fHot != pad->fLinkHot) {
+      pad->fLinkHot = fHot;
+      InvalidateRect(hwnd, &pad->rcLink, FALSE);
+   }
+}
 
 
 static BOOL About_OnInitDialog(HWND hwnd, HWND hwndFocus, LPARAM lParam) {
@@ -326,6 +379,53 @@ static INT_PTR WINAPI About_DlgProc(HWND hwnd, UINT uMsg, WPARAM wParam,
 
    case WM_CTLCOLORBTN:
       return((pad != NULL) ? (INT_PTR) pad->hbrBack : FALSE);
+
+   // The author's name links to the repository
+   case WM_SETCURSOR:
+      if (pad != NULL && (HWND) wParam == hwnd && LOWORD(lParam) == HTCLIENT) {
+         POINT pt;
+         GetCursorPos(&pt);
+         ScreenToClient(hwnd, &pt);
+         if (PtInRect(&pad->rcLink, pt)) {
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return(SetDlgMsgResult(hwnd, uMsg, TRUE));
+         }
+      }
+      break;
+
+   case WM_MOUSEMOVE:
+      if (pad != NULL) {
+         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+         About_SetLinkHot(hwnd, pad, PtInRect(&pad->rcLink, pt));
+         if (!pad->fTrackLeave) {
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            pad->fTrackLeave = TrackMouseEvent(&tme);
+         }
+      }
+      break;
+
+   case WM_MOUSELEAVE:
+      if (pad != NULL) {
+         pad->fTrackLeave = FALSE;
+         About_SetLinkHot(hwnd, pad, FALSE);
+      }
+      break;
+
+   case WM_LBUTTONDOWN:
+      if (pad != NULL) {
+         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+         pad->fLinkDown = PtInRect(&pad->rcLink, pt);
+      }
+      break;
+
+   case WM_LBUTTONUP:
+      if (pad != NULL) {
+         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+         if (pad->fLinkDown && PtInRect(&pad->rcLink, pt))
+            ShellExecuteW(hwnd, NULL, APP_URL, NULL, NULL, SW_SHOWNORMAL);
+         pad->fLinkDown = FALSE;
+      }
+      break;
 
    case WM_DPICHANGED:
       if (pad != NULL) {
