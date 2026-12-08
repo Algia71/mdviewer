@@ -30,7 +30,6 @@ typedef struct {
    PCWSTR pszCaption;
    PCWSTR pszVersion;         // %s = version
    PCWSTR pszCopyright;
-   PCWSTR pszLicense;
    PCWSTR pszDescription;
    PCWSTR pszWindows;         // %s = display version, %s = build
    PCWSTR pszLicensed;
@@ -39,8 +38,7 @@ typedef struct {
 static const ABOUTSTRINGS s_as = {
    L"About " APP_NAME,
    L"Version %s",
-   L"© 2026 Alessandro Giancane.",
-   L"Released under the MIT License.",
+   L"© 2026 Alessandro Giancane. MIT License.",   // as in nnotepad
    APP_NAME L" is a simple, elegant and compact viewer for Markdown files, "
    L"designed by Alessandro Giancane and written in C by Claude. The "
    L"interface follows the Windows light or dark theme; Ctrl+T switches it.",
@@ -198,9 +196,9 @@ static void About_Layout(HWND hwnd, PABOUTDATA pad) {
    SelectObject(hdc, hfontOld);
    ReleaseDC(hwnd, hdc);
 
-   // name, version, copyright, license, blank, description, blank,
+   // name, version, copyright and license, blank, description, blank,
    // Windows, licensed to, owner [, organization]
-   int nLines = 4 + 1 + 1 + 2 + 1 + ((pad->szOrg[0] != 0) ? 1 : 0);
+   int nLines = 3 + 1 + 1 + 2 + 1 + ((pad->szOrg[0] != 0) ? 1 : 0);
    int yBottom = pad->yText + nLines * pad->cyLine + pad->cyDesc;
    int cxButton = MulDiv(75, nDpi, 96), cyButton = MulDiv(23, nDpi, 96);
    int yButton = yBottom + MulDiv(22, nDpi, 96);
@@ -262,7 +260,6 @@ static void About_Paint(HWND hwnd, HDC hdcTarget, PABOUTDATA pad) {
    ABOUT_LINE(APP_NAME);
    ABOUT_LINE(pad->szVersion);
    ABOUT_LINE(pad->pas->pszCopyright);
-   ABOUT_LINE(pad->pas->pszLicense);
    y += pad->cyLine;
    SetRect(&rc, x, y, x + cx, y + pad->cyDesc);
    DrawTextW(hdc, pad->pas->pszDescription, -1, &rc, DT_WORDBREAK | DT_NOPREFIX);
