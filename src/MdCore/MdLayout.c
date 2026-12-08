@@ -15,6 +15,14 @@ Purpose: Turns the block tree into a flat display list (MDITEM) for a given
 // line can hold, so long words and lines cost linear time, not quadratic
 #define CCH_SLICE    512
 
+// An image, as the line breaker sees it (U+FFFC, OBJECT REPLACEMENT CHARACTER)
+#define CH_OBJECT    0xFFFC
+
+// Runs looked at past the end of a run for text that must stay with it, and
+// the first words of runs remembered meanwhile (a power of 2, larger)
+#define CRUNS_GLUE   8
+#define CGLUEMEMO    16
+
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -41,6 +49,15 @@ typedef struct {
    int  nAlign;             // MDALIGN_*
 } FLOWSTYLE;
 
+// The first word of a run, measured while looking ahead for text that must
+// stay with the end of the previous run: long chains of tiny runs (*a*a*a)
+// are then measured once, not once per run that looks at them
+typedef struct {
+   int  iRun;               // -1: unused
+   int  cchWord;            // without trailing blanks
+   int  cx;                 // without the padding of code
+} GLUEMEMO;
+
 typedef struct {
    PMDDOC     pdoc;
    PMDCONTEXT pctx;
@@ -65,6 +82,7 @@ typedef struct {
    SEG*       pSegs;
    int        cSegs, cSegsMax;
    int        xLine;
+   GLUEMEMO   aGlue[CGLUEMEMO];  // by run index, modulo CGLUEMEMO
 } LAYCTX, *PLAYCTX;
 
 
@@ -217,23 +235,104 @@ static BOOL IsCJK(WCHAR c) {
 }
 
 
+// Line breaking follows UAX #14 in short: closing punctuation (classes CL,
+// CP, IS, EX, NS, IN) never starts a line, opening punctuation (OP) never
+// ends one, and quotation marks (QU) stick to both neighbors
+static BOOL IsNoBreakBefore(WCHAR c) {
+
+   switch (c) {
+   case L'!': case L'"': case L'%': case L'\'': case L')': case L',':
+   case L'.': case L':': case L';': case L'?': case L']': case L'}':
+   case 0x00AB: case 0x00BB:                            // guillemets
+   case 0x2018: case 0x2019: case 0x201C: case 0x201D:  // curly quotes
+   case 0x2025: case 0x2026: case 0x2030:               // ellipses, per mille
+   case 0x2039: case 0x203A: case 0x203C:
+   case 0x2047: case 0x2048: case 0x2049:
+   case 0x3001: case 0x3002: case 0x3005: case 0x3009: case 0x300B:
+   case 0x300D: case 0x300F: case 0x3011: case 0x3015: case 0x3017:
+   case 0x3019: case 0x301B: case 0x301E: case 0x301F: case 0x303B:
+   case 0x309D: case 0x309E: case 0x30A0: case 0x30FB: case 0x30FD:
+   case 0x30FE:
+   case 0xFF01: case 0xFF05: case 0xFF09: case 0xFF0C: case 0xFF0E:
+   case 0xFF1A: case 0xFF1B: case 0xFF1F: case 0xFF3D: case 0xFF5D:
+   case 0xFF60: case 0xFF61: case 0xFF63: case 0xFF64: case 0xFF65:
+      return(TRUE);
+   }
+   return(FALSE);
+}
+
+
+static BOOL IsNoBreakAfter(WCHAR c) {
+
+   switch (c) {
+   case L'"': case L'\'': case L'(': case L'[': case L'{':
+   case 0x00A1: case 0x00AB: case 0x00BB: case 0x00BF:
+   case 0x2018: case 0x2019: case 0x201A: case 0x201C: case 0x201D:
+   case 0x201E: case 0x2039: case 0x203A:
+   case 0x3008: case 0x300A: case 0x300C: case 0x300E: case 0x3010:
+   case 0x3014: case 0x3016: case 0x3018: case 0x301A: case 0x301D:
+   case 0xFF08: case 0xFF3B: case 0xFF5B: case 0xFF5F: case 0xFF62:
+      return(TRUE);
+   }
+   return(FALSE);
+}
+
+
+// TRUE if a line may break between a and b, two characters that are not
+// blanks; cchWord: length of the word that ends with a. Breaks fall around
+// ideographs and images, and after a hyphen or slash inside a word.
+static __inline BOOL CanBreak(WCHAR a, WCHAR b, int cchWord) {
+
+   if (a < 0x2E80 && b < 0x2E80) {                  // no ideographs, images
+      if (a != L'-' && a != L'/')
+         return(FALSE);
+      return(cchWord > 1 && b != L'-' && b != L'/' && !IsNoBreakBefore(b));
+   }
+   if (IsNoBreakBefore(b) || IsNoBreakAfter(a))
+      return(FALSE);
+   if (IsCJK(a) || IsCJK(b) || a == CH_OBJECT || b == CH_OBJECT)
+      return(TRUE);
+   return((a == L'-' || a == L'/') && cchWord > 1 && b != L'-' && b != L'/');
+}
+
+
+// TRUE if a run that ends with a and the next one, which starts with b, must
+// stay on the same line (no blank between them, no break opportunity)
+static __inline BOOL Glues(WCHAR a, WCHAR b, int cchWord) {
+
+   return(a != L' ' && b != L' ' && !CanBreak(a, b, cchWord));
+}
+
+
 // Returns the end of the "word" starting at i, including trailing spaces
 static int NextBreak(PCWSTR pch, int i, int cch) {
 
    int j = i;
-   if (j < cch && IsCJK(pch[j])) {
+   while (j < cch && pch[j] != L' ') {
       j++;
-   } else {
-      while (j < cch && pch[j] != L' ' && !IsCJK(pch[j])) {
-         j++;
-         if ((pch[j - 1] == L'-' || pch[j - 1] == L'/') && j - i > 1 &&
-            j < cch && pch[j] != L' ' && pch[j] != L'-' && pch[j] != L'/')
-            break;
-      }
+      if (j < cch && pch[j] != L' ' && CanBreak(pch[j - 1], pch[j], j - i))
+         break;
    }
    while (j < cch && pch[j] == L' ')
       j++;
    return(j);
+}
+
+
+// The text a run shows: an image that is not available shows its alternate
+// text, in italics
+static void RunText(PMDRUN pr, PCWSTR* ppch, int* pcch, WORD* pwFlags) {
+
+   *ppch = pr->pch;
+   *pcch = pr->cch;
+   *pwFlags = pr->wFlags;
+   if (pr->bType == MDR_IMAGE) {
+      *pwFlags |= MDF_ITALIC;
+      if (*pcch == 0) {
+         *ppch = L"[image]";
+         *pcch = 7;
+      }
+   }
 }
 
 
@@ -412,6 +511,66 @@ static void EmitLine(PLAYCTX plc, int x, int cx, const FLOWSTYLE* pfs) {
 }
 
 
+// Width of the text that follows run r with no break opportunity in between
+// (the comma after a code span, the emphasis after an opening parenthesis):
+// the start of the next runs, up to their first break. chLast: the last
+// character of run r, cchWord: the length of its last word. A result over
+// cxMax means "more than a line".
+static int GlueWidth(PLAYCTX plc, PMDRUN pRuns, int cRuns, int r, WCHAR chLast,
+   int cchWord, int cxMax, const FLOWSTYLE* pfs) {
+
+   int cxGlue = 0;
+   int cxPad = Em(plc, 0.3);
+   int nLast = chMIN(cRuns - 1, r + CRUNS_GLUE);
+   int n;
+   for (n = r + 1; n <= nLast && cxGlue <= cxMax; n++) {
+      PMDRUN pr = &pRuns[n];
+      if (pr->bType == MDR_BREAK)
+         break;
+      if (pr->bType == MDR_IMAGE && Md_ImageEnsure(plc->pdoc, pr->iImage)) {
+         if (!Glues(chLast, CH_OBJECT, cchWord))
+            break;
+         int cxImg, cyImg;
+         ImageSize(plc, pr->iImage, cxMax, &cxImg, &cyImg);
+         cxGlue += cxImg;
+         chLast = CH_OBJECT;
+         cchWord = 1;
+         continue;
+      }
+      PCWSTR pch;
+      int cch;
+      WORD wFlags;
+      RunText(pr, &pch, &cch, &wFlags);
+      if (cch == 0)
+         continue;
+      if (!Glues(chLast, pch[0], cchWord))
+         break;
+      GLUEMEMO* pm = &plc->aGlue[n % CGLUEMEMO];
+      if (pm->iRun != n) {
+         int q = NextBreak(pch, 0, chMIN(cch, CCH_SLICE));
+         if (q < cch && IS_LOW_SURROGATE(pch[q]))
+            q++;
+         int qt = q;
+         while (qt > 0 && pch[qt - 1] == L' ')
+            qt--;
+         pm->iRun = n;
+         pm->cchWord = qt;
+         pm->cx = Measure(plc, RunFont(plc, wFlags, pfs), pch, qt);
+      }
+      cxGlue += pm->cx + ((wFlags & MDF_CODE) ? 2 * cxPad : 0);
+      if (pm->cchWord < cch)       // a break opportunity inside this run
+         break;
+      chLast = pch[cch - 1];
+      cchWord += cch;
+   }
+   // Still no break after CRUNS_GLUE runs (*a*a*a...): no need to know more,
+   // such a chain is longer than a line
+   if (n > nLast && nLast < cRuns - 1)
+      return(cxMax + 1);
+   return(cxGlue);
+}
+
+
 static void FlowRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns, int x, int cx,
    const FLOWSTYLE* pfs) {
 
@@ -419,6 +578,8 @@ static void FlowRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns, int x, int cx,
    int cxPad = Em(plc, 0.3);
    plc->cSegs = 0;
    plc->xLine = 0;
+   for (int i = 0; i < CGLUEMEMO; i++)
+      plc->aGlue[i].iRun = -1;
 
    for (int r = 0; r < cRuns; r++) {
       PMDRUN pr = &pRuns[r];
@@ -432,7 +593,11 @@ static void FlowRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns, int x, int cx,
       if (pr->bType == MDR_IMAGE && Md_ImageEnsure(plc->pdoc, pr->iImage)) {
          int cxImg, cyImg;
          ImageSize(plc, pr->iImage, cxMax, &cxImg, &cyImg);
-         if (plc->cSegs > 0 && plc->xLine + cxImg > cxMax)
+         int cxGlue = GlueWidth(plc, pRuns, cRuns, r, CH_OBJECT, 1, cxMax,
+            pfs);
+         if (cxImg + cxGlue > cxMax)     // too wide for any line: no matter
+            cxGlue = 0;
+         if (plc->cSegs > 0 && plc->xLine + cxImg + cxGlue > cxMax)
             EmitLine(plc, x, cx, pfs);
          SEG* ps = NewSeg(plc);
          ps->iRun = r;
@@ -444,19 +609,13 @@ static void FlowRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns, int x, int cx,
          continue;
       }
 
-      WORD wFlags = pr->wFlags;
-      PCWSTR pch = pr->pch;
-      int cch = pr->cch;
+      PCWSTR pch;
+      int cch;
+      WORD wFlags;
+      RunText(pr, &pch, &cch, &wFlags);      // image not available: alt text
       BYTE bColor = (pr->iLink >= 0) ? MDC_LINK : pfs->bColor;
-      if (pr->bType == MDR_IMAGE) {          // image not available: alt text
-         wFlags |= MDF_ITALIC;
-         if (pr->iLink < 0)
-            bColor = MDC_MUTED;
-         if (cch == 0) {
-            pch = L"[image]";
-            cch = 7;
-         }
-      }
+      if (pr->bType == MDR_IMAGE && pr->iLink < 0)
+         bColor = MDC_MUTED;
       int iFont = RunFont(plc, wFlags, pfs);
       BOOL fCode = (wFlags & MDF_CODE) != 0;
       int cxSpace = plc->pctx->aFonts[iFont].cxSpace;
@@ -477,9 +636,22 @@ static void FlowRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns, int x, int cx,
          int ichRun = (pch == pr->pch) ? p : 0;
          BOOL fJoin = JoinsLastSeg(plc, r, pch + p);
          int cxExtra = (fCode && !fJoin) ? 2 * cxPad : 0;
-         int cxWord = Measure(plc, iFont, pch + p, qt - p);
+         GLUEMEMO* pm = &plc->aGlue[r % CGLUEMEMO];
+         int cxWord = (p == 0 && pm->iRun == r && pm->cchWord == qt) ?
+            pm->cx : Measure(plc, iFont, pch + p, qt - p);
 
-         if (plc->cSegs > 0 && plc->xLine + cxWord + cxExtra > cxMax) {
+         // The last word of the run takes along what sticks to it from the
+         // next runs, unless together they are too wide for any line
+         int cxGlue = 0;
+         if (q == cch && qt == q) {
+            cxGlue = GlueWidth(plc, pRuns, cRuns, r, pch[cch - 1], q - p,
+               cxMax, pfs);
+            if (cxWord + (fCode ? 2 * cxPad : 0) + cxGlue > cxMax)
+               cxGlue = 0;
+         }
+
+         if (plc->cSegs > 0 &&
+            plc->xLine + cxWord + cxExtra + cxGlue > cxMax) {
             EmitLine(plc, x, cx, pfs);
             if (qt == p) {
                p = q;
@@ -515,19 +687,26 @@ static void MeasureRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns,
 
    int cxMin = 0, cxMax = 0, cxLine = 0;
    int cxPad = Em(plc, 0.3);
+   int cxGroup = 0;               // words that stick together across runs
+   WCHAR chLast = L' ';           // the last character of the previous run
+   int cchWord = 0;               // and the length of its last word
 
    for (int r = 0; r < cRuns; r++) {
       PMDRUN pr = &pRuns[r];
       if (pr->bType == MDR_BREAK) {
          cxMax = chMAX(cxMax, cxLine);
          cxLine = 0;
+         chLast = L' ';
          continue;
       }
       if (pr->bType == MDR_IMAGE && Md_ImageEnsure(plc->pdoc, pr->iImage)) {
          int cxImg, cyImg;
          ImageSize(plc, pr->iImage, cxLimit, &cxImg, &cyImg);
-         cxMin = chMAX(cxMin, cxImg);
+         cxGroup = Glues(chLast, CH_OBJECT, cchWord) ? cxGroup + cxImg : cxImg;
+         cxMin = chMAX(cxMin, cxGroup);
          cxLine += cxImg;
+         chLast = CH_OBJECT;
+         cchWord = 1;
          continue;
       }
       WORD wFlags = pr->wFlags | ((pr->bType == MDR_IMAGE) ? MDF_ITALIC : 0);
@@ -541,10 +720,17 @@ static void MeasureRuns(PLAYCTX plc, PMDRUN pRuns, int cRuns,
          while (qt > p && pr->pch[qt - 1] == L' ')
             qt--;
          int cxWord = Measure(plc, iFont, pr->pch + p, qt - p);
-         cxMin = chMAX(cxMin, cxWord + cxExtra);
+         if (p == 0 && Glues(chLast, pr->pch[0], cchWord))
+            cxGroup += cxWord + cxExtra;
+         else
+            cxGroup = cxWord + cxExtra;
+         cxMin = chMAX(cxMin, cxGroup);
          cxLine += cxWord + (q - qt) * cxSpace;
+         cchWord = qt - p;
          p = q;
       }
+      if (pr->cch > 0)
+         chLast = pr->pch[pr->cch - 1];
    }
    *pcxMin = cxMin;
    *pcxMax = chMAX(cxMax, cxLine);
