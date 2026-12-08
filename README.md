@@ -6,6 +6,12 @@ A simple, elegant and compact viewer for Markdown files on Windows, written in C
 
 MD Viewer shows nothing but the document: no menus, no toolbar, no scroll bar. A thin scroll thumb and the zoom level appear only while they are needed. It is a single executable, with no installer and no dependencies.
 
+## Download
+
+Download **[MDViewer.exe](https://github.com/Algia71/mdviewer/releases/latest/download/MDViewer.exe)** from the [latest release](https://github.com/Algia71/mdviewer/releases/latest): one file for Windows 10 or later (x64), nothing to build. Then follow [Install](#install).
+
+The program is not digitally signed, so the first time Windows may say *Windows protected your PC*: click **More info › Run anyway**.
+
 ## Features
 
 - **Markdown:** CommonMark with the GitHub extensions: tables with alignment, task lists, strikethrough and autolinks. Code blocks get syntax coloring, and local images are shown.
@@ -40,7 +46,7 @@ Right-click (or Shift+F10) opens a context menu with the main commands.
 
 ## Install
 
-Copy `MDViewer.exe` anywhere and run it once. It registers itself, for the current user only, for **.md**, **.markdown**, **.mdown**, **.mkd** and **.mkdn** files; no administrator rights are needed.
+[Download](#download) `MDViewer.exe` (or [build](#build) it), copy it anywhere and run it once. It registers itself, for the current user only, for **.md**, **.markdown**, **.mdown**, **.mkd** and **.mkdn** files; no administrator rights are needed.
 
 Windows 10 lets only the user choose the default app. If another app still opens .md files, the welcome page explains how to change it: in Explorer, right-click a .md file and choose **Open with › Choose another app**, or use **Settings › Default apps**.
 

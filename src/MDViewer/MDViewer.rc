@@ -5,6 +5,8 @@ Purpose: Icon, welcome page, About box, manifest and version information.
 ******************************************************************************/
 
 
+#pragma code_page(65001)   // UTF-8: the © of the copyright
+
 #include <windows.h>
 #include "Resource.h"
 
@@ -39,6 +41,7 @@ BEGIN
          VALUE "FileDescription",  "MD Viewer"
          VALUE "FileVersion",      "1.0.0.0"
          VALUE "InternalName",     "MDViewer"
+         VALUE "LegalCopyright",   "© 2026 Alessandro Giancane. MIT License."
          VALUE "OriginalFilename", "MDViewer.exe"
          VALUE "ProductName",      "MD Viewer"
          VALUE "ProductVersion",   "1.0.0.0"
