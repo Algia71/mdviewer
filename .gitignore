@@ -1,0 +1,13 @@
+# Build output (build.cmd)
+/bin/
+/obj/
+
+# Local screen captures: they show this PC's Windows account details
+/screenshots/
+
+# A document from another project, used only as a local test file
+/samples/ARCHITETTURA.md
+
+# Local editor and Claude settings
+.vs/
+.claude/settings.local.json

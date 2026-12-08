@@ -1,0 +1,54 @@
+/******************************************************************************
+Module:  MDViewer.rc
+Notices: MD Viewer
+Purpose: Icon, welcome page, About box, manifest and version information.
+******************************************************************************/
+
+
+#include <windows.h>
+#include "Resource.h"
+
+
+IDI_MDVIEWER    ICON        "MDViewer.ico"
+IDR_WELCOME     RCDATA      "Welcome.md"
+1               RT_MANIFEST "MDViewer.manifest"
+
+
+// Caption, texts and layout are set at run time (About.c)
+IDD_ABOUT DIALOGEX 0, 0, 280, 200
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 9, "Segoe UI", 400, 0, 0x0
+BEGIN
+   DEFPUSHBUTTON   "OK", IDOK, 0, 0, 50, 14
+END
+
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     1,0,0,0
+ PRODUCTVERSION  1,0,0,0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+   BLOCK "StringFileInfo"
+   BEGIN
+      BLOCK "040904B0"
+      BEGIN
+         VALUE "FileDescription",  "MD Viewer"
+         VALUE "FileVersion",      "1.0.0.0"
+         VALUE "InternalName",     "MDViewer"
+         VALUE "OriginalFilename", "MDViewer.exe"
+         VALUE "ProductName",      "MD Viewer"
+         VALUE "ProductVersion",   "1.0.0.0"
+      END
+   END
+   BLOCK "VarFileInfo"
+   BEGIN
+      VALUE "Translation", 0x409, 1200
+   END
+END
+
+
+//////////////////////////////// End of File //////////////////////////////////
