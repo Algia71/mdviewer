@@ -6,6 +6,8 @@ A simple, compact viewer for Markdown files.
 
 You can also drop a file on this window, or press **Ctrl+O**.
 
+{{RECENT}}
+
 ## Keys
 
 | Action | Keys |

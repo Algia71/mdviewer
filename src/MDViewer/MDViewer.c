@@ -58,6 +58,7 @@ Purpose: The viewer window. Nothing but the document is shown: no menu, no
 #define IDM_CTX_THEME     210
 
 #define MAX_HISTORY       32
+#define MAX_RECENT        10          // recently opened files
 #define MAX_FILE_SIZE     (16 * 1024 * 1024)   // about 4 s to show, 700 MB
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -240,6 +241,138 @@ static void SetSettingDword(PCWSTR pszName, DWORD dw) {
    RegSetKeyValueW(HKEY_CURRENT_USER, REG_SETTINGS, pszName, REG_DWORD, &dw,
       sizeof(dw));
 }
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Recently opened files: full paths, the most recent first, in the
+// REG_MULTI_SZ value "Recent". Every change rereads the value, so that
+// windows open at the same time all add to one list.
+
+
+typedef struct {
+   int   c;
+   WCHAR asz[MAX_RECENT][MAX_PATH];
+} RECENT, *PRECENT;
+
+
+static void Recent_Read(PRECENT pr) {
+
+   WCHAR sz[MAX_RECENT * MAX_PATH + 2];
+   DWORD cb = sizeof(sz) - 2 * sizeof(WCHAR);
+   pr->c = 0;
+   ZeroMemory(sz, sizeof(sz));
+   if (RegGetValueW(HKEY_CURRENT_USER, REG_SETTINGS, L"Recent",
+      RRF_RT_REG_MULTI_SZ, NULL, sz, &cb) != ERROR_SUCCESS)
+      return;
+   for (PCWSTR p = sz; *p != 0 && pr->c < MAX_RECENT; p += lstrlenW(p) + 1)
+      StringCchCopyW(pr->asz[pr->c++], MAX_PATH, p);
+}
+
+
+static void Recent_Write(const RECENT* pr) {
+
+   WCHAR sz[MAX_RECENT * MAX_PATH + 2];
+   int cch = 0;
+   for (int i = 0; i < pr->c; i++) {
+      StringCchCopyW(sz + cch, chDIMOF(sz) - cch, pr->asz[i]);
+      cch += lstrlenW(pr->asz[i]) + 1;
+   }
+   sz[cch++] = 0;
+   RegSetKeyValueW(HKEY_CURRENT_USER, REG_SETTINGS, L"Recent", REG_MULTI_SZ,
+      sz, cch * sizeof(WCHAR));
+}
+
+
+static int Recent_Find(const RECENT* pr, PCWSTR pszPath) {
+
+   for (int i = 0; i < pr->c; i++) {
+      if (lstrcmpiW(pr->asz[i], pszPath) == 0)
+         return(i);
+   }
+   return(-1);
+}
+
+
+// Puts a file at the top of the list
+static void Recent_Add(PCWSTR pszPath) {
+
+   RECENT r;
+   Recent_Read(&r);
+   int i = Recent_Find(&r, pszPath);
+   if (i == 0 && lstrcmpW(r.asz[0], pszPath) == 0)
+      return;                          // already there
+   if (i < 0)
+      i = chMIN(r.c, MAX_RECENT - 1);
+   else
+      r.c--;
+   MoveMemory(r.asz[1], r.asz[0], i * sizeof(r.asz[0]));
+   StringCchCopyW(r.asz[0], MAX_PATH, pszPath);
+   r.c = chMIN(r.c + 1, MAX_RECENT);
+   Recent_Write(&r);
+}
+
+
+static void Recent_Remove(PCWSTR pszPath) {
+
+   RECENT r;
+   Recent_Read(&r);
+   int i = Recent_Find(&r, pszPath);
+   if (i < 0)
+      return;
+   r.c--;
+   MoveMemory(r.asz[i], r.asz[i + 1], (r.c - i) * sizeof(r.asz[0]));
+   Recent_Write(&r);
+}
+
+
+static void AppendEscaped(PWSTR psz, int cchMax, int* pcch, PCWSTR pszAdd,
+   BOOL fEscape) {
+
+   for (; *pszAdd != 0 && *pcch + 3 < cchMax; pszAdd++) {
+      WCHAR c = *pszAdd;
+      if (fEscape && ((c >= 0x21 && c <= 0x2F) || (c >= 0x3A && c <= 0x40) ||
+         (c >= 0x5B && c <= 0x60) || (c >= 0x7B && c <= 0x7E)))
+         psz[(*pcch)++] = L'\\';       // Markdown takes it literally
+      psz[(*pcch)++] = c;
+   }
+   psz[*pcch] = 0;
+}
+
+
+// The "Recent files" section of the welcome page (process heap), or NULL
+// when the list is empty. Each file links to its full path, which
+// Viewer_FollowLink recognizes on the welcome page.
+static PWSTR Recent_Markdown(void) {
+
+   RECENT r;
+   Recent_Read(&r);
+   if (r.c == 0)
+      return(NULL);
+   int cchMax = r.c * (6 * MAX_PATH + 32) + 256, cch = 0;
+   PWSTR psz = (PWSTR) HeapAlloc(GetProcessHeap(), 0, cchMax * sizeof(WCHAR));
+   if (psz == NULL)
+      return(NULL);
+   psz[0] = 0;
+   AppendEscaped(psz, cchMax, &cch, L"## Recent files\n\n", FALSE);
+   for (int i = 0; i < r.c; i++) {
+      WCHAR szDir[MAX_PATH];
+      StringCchCopyW(szDir, chDIMOF(szDir), r.asz[i]);
+      PathRemoveFileSpecW(szDir);
+      AppendEscaped(psz, cchMax, &cch, L"- [", FALSE);
+      AppendEscaped(psz, cchMax, &cch, PathFindFileNameW(r.asz[i]), TRUE);
+      AppendEscaped(psz, cchMax, &cch, L"](<", FALSE);
+      AppendEscaped(psz, cchMax, &cch, r.asz[i], TRUE);
+      AppendEscaped(psz, cchMax, &cch, L">) \x2014 ", FALSE);
+      AppendEscaped(psz, cchMax, &cch, szDir, TRUE);
+      AppendEscaped(psz, cchMax, &cch, L"\n", FALSE);
+   }
+   AppendEscaped(psz, cchMax, &cch,
+      L"\nCtrl+click a file to open it in a new window.\n", FALSE);
+   return(psz);
+}
+
+
+///////////////////////////////////////////////////////////////////////////////
 
 
 static BOOL SystemIsDark(void) {
@@ -571,6 +704,31 @@ static const WCHAR s_szAssocTodo[] =
    L"Press **F5** here to check.";
 
 
+// Replaces the first pszMark in *ppsz (process heap) with pszWith
+static void ReplaceMark(PWSTR* ppsz, int* pcch, PCWSTR pszMark,
+   PCWSTR pszWith) {
+
+   PWSTR pszAt = StrStrW(*ppsz, pszMark);
+   if (pszAt == NULL)
+      return;
+   int cchHead = (int) (pszAt - *ppsz), cchMark = lstrlenW(pszMark);
+   int cchWith = lstrlenW(pszWith), cchTail = *pcch - cchHead - cchMark;
+   int cchNew = cchHead + cchWith + cchTail;
+   PWSTR psz = (PWSTR) HeapAlloc(GetProcessHeap(), 0,
+      ((SIZE_T) cchNew + 1) * sizeof(WCHAR));
+   if (psz == NULL)
+      return;
+   CopyMemory(psz, *ppsz, cchHead * sizeof(WCHAR));
+   CopyMemory(psz + cchHead, pszWith, cchWith * sizeof(WCHAR));
+   CopyMemory(psz + cchHead + cchWith, pszAt + cchMark,
+      cchTail * sizeof(WCHAR));
+   psz[cchNew] = 0;
+   HeapFree(GetProcessHeap(), 0, *ppsz);
+   *ppsz = psz;
+   *pcch = cchNew;
+}
+
+
 static PMDDOC LoadWelcome(void) {
 
    WCHAR szDir[MAX_PATH];
@@ -591,30 +749,21 @@ static PMDDOC LoadWelcome(void) {
    if (cch <= 0)
       return(MdDoc_FromText(L"# MD Viewer\n", 12, szDir));
 
-   PCWSTR pszAssoc = MdAssoc_IsDefault() ? s_szAssocDone : s_szAssocTodo;
-   int cchAssoc = lstrlenW(pszAssoc);
-   SIZE_T cbBuf = ((SIZE_T) cch * 2 + cchAssoc + 1) * sizeof(WCHAR);
-   PWSTR psz = (PWSTR) HeapAlloc(GetProcessHeap(), 0, cbBuf);
+   PWSTR psz = (PWSTR) HeapAlloc(GetProcessHeap(), 0,
+      ((SIZE_T) cch + 1) * sizeof(WCHAR));
    if (psz == NULL)
       return(NULL);
-   PWSTR pszIn = psz + cch + cchAssoc;        // source text, after the room
-   MultiByteToWideChar(CP_UTF8, 0, pb, cb, pszIn, cch);
-   pszIn[cch] = 0;
+   MultiByteToWideChar(CP_UTF8, 0, pb, cb, psz, cch);
+   psz[cch] = 0;
 
-   PWSTR pszMark = StrStrW(pszIn, L"{{ASSOC}}");
-   int cchOut = cch;
-   if (pszMark == NULL) {
-      MoveMemory(psz, pszIn, cch * sizeof(WCHAR));
-   } else {
-      int cchHead = (int) (pszMark - pszIn), cchMark = 9;
-      int cchTail = cch - cchHead - cchMark;
-      MoveMemory(psz, pszIn, cchHead * sizeof(WCHAR));
-      CopyMemory(psz + cchHead, pszAssoc, cchAssoc * sizeof(WCHAR));
-      MoveMemory(psz + cchHead + cchAssoc, pszMark + cchMark,
-         cchTail * sizeof(WCHAR));
-      cchOut = cchHead + cchAssoc + cchTail;
-   }
-   PMDDOC pdoc = MdDoc_FromText(psz, cchOut, szDir);
+   PWSTR pszRecent = Recent_Markdown();
+   ReplaceMark(&psz, &cch, L"{{ASSOC}}",
+      MdAssoc_IsDefault() ? s_szAssocDone : s_szAssocTodo);
+   ReplaceMark(&psz, &cch, L"{{RECENT}}",
+      (pszRecent != NULL) ? pszRecent : L"");
+   if (pszRecent != NULL)
+      HeapFree(GetProcessHeap(), 0, pszRecent);
+   PMDDOC pdoc = MdDoc_FromText(psz, cch, szDir);
    HeapFree(GetProcessHeap(), 0, psz);
 
    // The program icon next to the title: <img src="mdviewer:icon">
@@ -680,6 +829,8 @@ static void Viewer_Load(PCWSTR pszPath) {
       }
       if (pdoc == NULL)
          pdoc = MakeErrorDoc(szPath, dwErr);
+      else if (!fSamePath)
+         Recent_Add(szPath);           // not on reloads: keeps the order
    }
 
    MdLayout_Free(&g_v.lay);
@@ -891,11 +1042,80 @@ static void Viewer_OpenLocal(HWND hwnd, PCWSTR pszPath, PCWSTR pszFragment) {
 }
 
 
-static void Viewer_FollowLink(HWND hwnd, int iLink) {
+// Asks whether a recent file that no longer exists leaves the list
+static BOOL AskRemoveRecent(HWND hwnd, PCWSTR pszPath) {
+
+   BOOL fIt = (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN);
+   const TASKDIALOG_BUTTON abtn[] = {
+      { IDYES, fIt ? L"Rimuovi" : L"Remove" },
+      { IDNO,  fIt ? L"Mantieni" : L"Keep" }
+   };
+   WCHAR szContent[MAX_PATH + 128];
+   StringCchPrintfW(szContent, chDIMOF(szContent), fIt ?
+      L"%s\n\nRimuoverlo dai file recenti?" :
+      L"%s\n\nRemove it from the recent files?", pszPath);
+
+   TASKDIALOGCONFIG tdc = { sizeof(tdc) };
+   tdc.hwndParent = hwnd;
+   tdc.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW;
+   tdc.pszWindowTitle = APP_NAME;
+   tdc.pszMainIcon = TD_WARNING_ICON;
+   tdc.pszMainInstruction = fIt ? L"Questo file non esiste pi\x00F9" :
+      L"This file no longer exists";
+   tdc.pszContent = szContent;
+   tdc.pButtons = abtn;
+   tdc.cButtons = (UINT) chDIMOF(abtn);
+   tdc.nDefaultButton = IDYES;
+   int nButton = IDNO;
+   if (FAILED(TaskDialogIndirect(&tdc, &nButton, NULL, NULL)))
+      nButton = IDNO;
+   return(nButton == IDYES);
+}
+
+
+static void Viewer_OpenNewWindow(HWND hwnd, PCWSTR pszPath) {
+
+   WCHAR szExe[MAX_PATH], szArgs[MAX_PATH + 2];
+   GetModuleFileNameW(NULL, szExe, chDIMOF(szExe));
+   StringCchPrintfW(szArgs, chDIMOF(szArgs), L"\"%s\"", pszPath);
+   ShellExecuteW(hwnd, NULL, szExe, szArgs, NULL, SW_SHOWNORMAL);
+}
+
+
+// A file of the welcome page's "Recent files": opens it here or, with Ctrl,
+// in a new window; offers to forget a file that is gone
+static void Viewer_OpenRecent(HWND hwnd, PCWSTR pszPath, BOOL fNewWindow) {
+
+   if (GetFileAttributesW(pszPath) == INVALID_FILE_ATTRIBUTES) {
+      if (AskRemoveRecent(hwnd, pszPath)) {
+         Recent_Remove(pszPath);
+         Viewer_Reload();              // the welcome page without it
+      }
+   } else if (fNewWindow) {
+      Viewer_OpenNewWindow(hwnd, pszPath);
+   } else {
+      Viewer_Open(pszPath, NULL, TRUE);
+   }
+}
+
+
+static BOOL IsFullPath(PCWSTR psz) {
+
+   return((psz[0] != 0 && psz[1] == L':' && psz[2] == L'\\') ||
+      (psz[0] == L'\\' && psz[1] == L'\\'));
+}
+
+
+static void Viewer_FollowLink(HWND hwnd, int iLink, BOOL fNewWindow) {
 
    PCWSTR pszUrl = MdDoc_LinkUrl(g_v.pdoc, iLink);
    if (pszUrl == NULL || *pszUrl == 0)
       return;
+
+   if (g_v.szPath[0] == 0 && IsFullPath(pszUrl)) {
+      Viewer_OpenRecent(hwnd, pszUrl, fNewWindow);   // only the welcome page
+      return;                                         //   links full paths
+   }
 
    if (pszUrl[0] == L'#') {
       Viewer_PushEntry(g_v.aBack, &g_v.cBack);
@@ -1635,7 +1855,6 @@ static void Viewer_OnLButtonDown(HWND hwnd, BOOL fDoubleClick, int x, int y,
 
 static void Viewer_OnLButtonUp(HWND hwnd, int x, int y, UINT keyFlags) {
 
-   UNREFERENCED_PARAMETER(keyFlags);
    if (FindBar_OnLButtonUp(x, y))
       return;
    if (g_v.fThumbDrag) {
@@ -1656,7 +1875,7 @@ static void Viewer_OnLButtonUp(HWND hwnd, int x, int y, UINT keyFlags) {
    if (iLink >= 0 && g_v.lay.pItems != NULL &&
       MdLayout_HitLink(&g_v.lay, DocX(x), DocY(y)) == iLink) {
       Viewer_ClearSelection();
-      Viewer_FollowLink(hwnd, iLink);
+      Viewer_FollowLink(hwnd, iLink, (keyFlags & MK_CONTROL) != 0);
    }
    Viewer_UpdateHover(x, y);
 }
