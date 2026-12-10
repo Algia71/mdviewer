@@ -127,4 +127,69 @@ void Gfx_RoundPanel(HDC hdcDst, const RECT* prc, int nRadius,
 }
 
 
+// A browser tab: round corners above, and below the sides curve outwards
+// into the line it stands on
+void Gfx_Tab(HDC hdcDst, const RECT* prc, int nRadius, COLORREF crFill) {
+
+   const int k = SUPERSAMPLE;
+   RECT rc = { prc->left - nRadius, prc->top, prc->right + nRadius,
+      prc->bottom };
+   SHAPE s;
+   if (Shape_Begin(&s, hdcDst, &rc)) {
+      int r = nRadius * k, c = MulDiv(r, 5523, 10000);    // Bezier circle
+      int x0 = r, x1 = s.cx * k - r, y1 = s.cy * k;
+      const POINT aptLeft[] = {        // from the bottom left corner
+         { c, y1 }, { x0, y1 - r + c }, { x0, y1 - r },
+         { x0, r }, { x0, r }, { x0, r },
+         { x0, r - c }, { x0 + r - c, 0 }, { x0 + r, 0 }
+      };
+      const POINT aptRight[] = {
+         { x1 - r, 0 }, { x1 - r, 0 }, { x1 - r, 0 },
+         { x1 - r + c, 0 }, { x1, r - c }, { x1, r },
+         { x1, y1 - r }, { x1, y1 - r }, { x1, y1 - r },
+         { x1, y1 - r + c }, { x1 + r - c, y1 }, { x1 + r, y1 }
+      };
+      BeginPath(s.hdcBig);
+      MoveToEx(s.hdcBig, 0, y1, NULL);
+      PolyBezierTo(s.hdcBig, aptLeft, chDIMOF(aptLeft));
+      PolyBezierTo(s.hdcBig, aptRight, chDIMOF(aptRight));
+      CloseFigure(s.hdcBig);
+      EndPath(s.hdcBig);
+      SelectObject(s.hdcBig, GetStockObject(DC_BRUSH));
+      SetDCBrushColor(s.hdcBig, crFill);
+      FillPath(s.hdcBig);
+      Shape_Reduce(&s);
+      BitBlt(hdcDst, rc.left, rc.top, s.cx, s.cy, s.hdcSmall, 0, 0, SRCCOPY);
+   }
+   Shape_End(&s);
+}
+
+
+void Gfx_Angle(HDC hdcDst, const RECT* prc, int cy, BOOL fLeft, COLORREF cr) {
+
+   const int k = SUPERSAMPLE;
+   SHAPE s;
+   if (Shape_Begin(&s, hdcDst, prc)) {
+      LOGBRUSH lb = { BS_SOLID, cr, 0 };
+      HPEN hpen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND |
+         PS_JOIN_ROUND, (DWORD) (cy * k * 3 / 20), &lb, 0, NULL);
+      if (hpen != NULL) {
+         int x = s.cx * k / 2, y = s.cy * k / 2, d = cy * k / 2;
+         int dx = fLeft ? d / 2 : -d / 2;
+         const POINT apt[] = {
+            { x + dx, y - d }, { x - dx, y }, { x + dx, y + d }
+         };
+         HGDIOBJ hpenOld = SelectObject(s.hdcBig, hpen);
+         Polyline(s.hdcBig, apt, chDIMOF(apt));
+         SelectObject(s.hdcBig, hpenOld);
+         DeleteObject(hpen);
+         Shape_Reduce(&s);
+         BitBlt(hdcDst, prc->left, prc->top, s.cx, s.cy, s.hdcSmall, 0, 0,
+            SRCCOPY);
+      }
+   }
+   Shape_End(&s);
+}
+
+
 //////////////////////////////// End of File //////////////////////////////////

@@ -5,7 +5,8 @@
   checks that the viewer survives: load time, peak memory, responsiveness
   (also after jumping to the end of the document) and a clean exit. Files
   above the size limit (16 MB) must show the "file is too big" page, and
-  binary files the "not a text file" page.
+  binary files the "not a text file" page. The last case opens several of
+  them as tabs of one window and shows each tab.
   A screenshot of every case is saved next to the generated files.
 
   powershell -ExecutionPolicy Bypass -File tools\LoadTest.ps1
@@ -13,8 +14,10 @@
      [-SizesMB 1,8,15] [-TimeoutSec 180] [-Keep]
 
   The test drives the viewer with window messages only (no real keyboard or
-  mouse input), so it can run while you use the PC. It saves and restores
-  the text on the clipboard (the checks of the error pages copy the page).
+  mouse input), so it can run while you use the PC; /separate keeps it out
+  of the MD Viewer windows already open. It saves and restores the text on
+  the clipboard (the checks of the error pages copy the page), the recent
+  files and the window position.
 #>
 param(
    [string] $Exe = (Join-Path $PSScriptRoot '..\bin\MDViewer.exe'),
@@ -191,15 +194,17 @@ function Wait-Responsive([System.Diagnostics.Process] $p, [IntPtr] $h, [System.D
 }
 
 
-# $Expect: a regular expression the page must contain (error pages), or ''
-function Invoke-Case([string] $Name, [string] $Path, [string] $Expect) {
-   $size = (Get-Item $Path).Length
+# $Expect: a regular expression the page must contain (error pages), or ''.
+# More than one path: one tab each, all shown in turn.
+function Invoke-Case([string] $Name, [string[]] $Path, [string] $Expect) {
+   $size = ($Path | ForEach-Object { (Get-Item $_).Length } | Measure-Object -Sum).Sum
    $res = [ordered] @{
       Case = $Name; SizeMB = [math]::Round($size / 1MB, 1); LoadSec = $null
       EndSec = $null; PeakMB = $null; Exit = $null; Result = 'FAIL'
    }
    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-   $p = Start-Process $Exe -ArgumentList "`"$Path`"" -PassThru
+   $list = ($Path | ForEach-Object { "`"$_`"" }) -join ' '
+   $p = Start-Process $Exe -ArgumentList "/separate $list" -PassThru
    $h = [IntPtr]::Zero
    while ($h -eq [IntPtr]::Zero -and -not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
       Start-Sleep -Milliseconds 100; $p.Refresh(); $h = $p.MainWindowHandle
@@ -213,6 +218,17 @@ function Invoke-Case([string] $Name, [string] $Path, [string] $Expect) {
       $res.Result = if ($t -eq -2) { "CRASH (exit $($p.ExitCode))" } else { 'HUNG' }
       if (-not $p.HasExited) { $p.Kill() }
       return [pscustomobject] $res
+   }
+   # The other tabs: their files load when they are shown
+   for ($i = 0; $i -lt $Path.Count -and $Path.Count -gt 1; $i++) {
+      [LT]::PostMessage($h, 0x111, [IntPtr] (411 + $i), [IntPtr]::Zero) | Out-Null   # Ctrl+1...
+      Start-Sleep -Milliseconds 200
+      $t = Wait-Responsive $p $h $sw
+      if ($t -lt 0) {
+         $res.Result = if ($t -eq -2) { "CRASH at tab $($i + 1) (exit $($p.ExitCode))" } else { "HUNG at tab $($i + 1)" }
+         if (-not $p.HasExited) { $p.Kill() }
+         return [pscustomobject] $res
+      }
    }
    $res.LoadSec = [math]::Round($t, 1)
    Start-Sleep -Milliseconds 500
@@ -258,6 +274,8 @@ function Invoke-Case([string] $Name, [string] $Path, [string] $Expect) {
 
 
 $clip = Get-Clipboard -Raw
+$reg = 'HKCU:\Software\MDViewer'
+$settings = Get-ItemProperty $reg -ErrorAction SilentlyContinue
 $exit = 1
 $cases = @()
 try {
@@ -289,6 +307,10 @@ try {
    if ((Test-Path $f) -or (New-SparseFile $f 5GB)) { $cases += ,@('toobig-5GB', $f, 'too big') }
    else { Write-Host 'Sparse files not supported here: 5 GB case skipped' }
 
+   $tabs = $cases | Where-Object { $_[0] -in "mixed-$($SizesMB[0])MB", 'longword-8MB', 'manyrefs', 'hostile', 'binary-8MB', 'toobig-17MB' } |
+      ForEach-Object { $_[1] }
+   $cases += ,@('tabs', $tabs, '')
+
    $results = foreach ($c in $cases) {
       Write-Host "Running $($c[0]) ..."
       Invoke-Case $c[0] $c[1] $c[2]
@@ -299,6 +321,9 @@ try {
    if (@($results | Where-Object { $_.Result -ne 'OK' }).Count -gt 0) { $exit = 1 } else { $exit = 0 }
 } finally {
    if ($clip) { Set-Clipboard -Value $clip }
+   if ($settings -and $settings.Recent) { Set-ItemProperty $reg Recent ([string[]] $settings.Recent) -Type MultiString }
+   elseif ($settings) { Remove-ItemProperty $reg Recent -ErrorAction SilentlyContinue }
+   if ($settings -and $settings.Placement) { Set-ItemProperty $reg Placement ([byte[]] $settings.Placement) -Type Binary }
    if (-not $Keep) { Get-ChildItem $OutDir -Filter *.md | Remove-Item -Force }
 }
 exit $exit

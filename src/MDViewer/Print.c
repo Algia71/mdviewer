@@ -275,13 +275,35 @@ BOOL Print_ToDC(HDC hdc, PMDDOC pdoc, PCWSTR pszName, PCWSTR pszOutput,
 }
 
 
+// The dialog frees or changes the settings it receives, and more windows may
+// print at the same time: each works on a copy
+static HGLOBAL CopyGlobal(HGLOBAL h) {
+
+   SIZE_T cb = (h != NULL) ? GlobalSize(h) : 0;
+   HGLOBAL hNew = (cb > 0) ? GlobalAlloc(GMEM_MOVEABLE, cb) : NULL;
+   if (hNew != NULL) {
+      CopyMemory(GlobalLock(hNew), GlobalLock(h), cb);
+      GlobalUnlock(h);
+      GlobalUnlock(hNew);
+   }
+   return(hNew);
+}
+
+
+static void FreeGlobal(HGLOBAL h) {
+
+   if (h != NULL)
+      GlobalFree(h);
+}
+
+
 void Print_Show(HWND hwndOwner, PMDDOC pdoc, PCWSTR pszName) {
 
    PRINTPAGERANGE aRanges[16];
    PRINTDLGEXW pd = { sizeof(pd) };
    pd.hwndOwner = hwndOwner;
-   pd.hDevMode = s_hDevMode;
-   pd.hDevNames = s_hDevNames;
+   pd.hDevMode = CopyGlobal(s_hDevMode);
+   pd.hDevNames = CopyGlobal(s_hDevNames);
    pd.Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOCURRENTPAGE |
       PD_USEDEVMODECOPIESANDCOLLATE;
    pd.nMaxPageRanges = chDIMOF(aRanges);
@@ -290,10 +312,15 @@ void Print_Show(HWND hwndOwner, PMDDOC pdoc, PCWSTR pszName) {
    pd.nMaxPage = 9999;                 // the pages are known once printing
    pd.nCopies = 1;
    pd.nStartPage = START_PAGE_GENERAL;
-   if (FAILED(PrintDlgExW(&pd)))
+   if (FAILED(PrintDlgExW(&pd))) {
+      FreeGlobal(pd.hDevMode);
+      FreeGlobal(pd.hDevNames);
       return;
+   }
 
-   s_hDevMode = pd.hDevMode;           // the same printer and settings next time
+   FreeGlobal(s_hDevMode);             // the same printer and settings
+   FreeGlobal(s_hDevNames);            //   next time
+   s_hDevMode = pd.hDevMode;
    s_hDevNames = pd.hDevNames;
    if (pd.dwResultAction == PD_RESULT_PRINT && pd.hDC != NULL) {
       HCURSOR hcurOld = SetCursor(LoadCursor(NULL, IDC_WAIT));

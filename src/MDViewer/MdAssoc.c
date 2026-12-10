@@ -12,6 +12,7 @@ Purpose: Per-user file association. Everything lives under
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <strsafe.h>
+#include "Settings.h"
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -19,8 +20,7 @@ Purpose: Per-user file association. Everything lives under
 
 #define PROGID            L"MDViewer.Markdown"
 #define CLASSES           L"Software\\Classes\\"
-#define SETTINGS_PREV     L"Software\\MDViewer\\PreviousAssoc"
-#define SETTINGS_ROOT     L"Software\\MDViewer"
+#define SETTINGS_PREV     REG_SETTINGS L"\\PreviousAssoc"
 
 static const PCWSTR s_apszExt[] = {
    L".md", L".markdown", L".mdown", L".mkd", L".mkdn"
@@ -97,6 +97,9 @@ static void DeleteValue(PCWSTR pszSubKey, PCWSTR pszName) {
 
 BOOL MdAssoc_Register(void) {
 
+#ifdef MDVIEWER_TEST
+   return(TRUE);                       // the installed program keeps it
+#else
    WCHAR szExe[MAX_PATH], szCmd[MAX_PATH + 16], szIcon[MAX_PATH + 8];
    WCHAR szKey[256], szPrev[256];
    BOOL fOk = TRUE;
@@ -139,6 +142,7 @@ BOOL MdAssoc_Register(void) {
 
    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
    return(fOk);
+#endif
 }
 
 
@@ -147,6 +151,9 @@ BOOL MdAssoc_Register(void) {
 
 BOOL MdAssoc_Unregister(void) {
 
+#ifdef MDVIEWER_TEST
+   return(TRUE);
+#else
    WCHAR szExe[MAX_PATH], szKey[256], szCur[256], szPrev[256];
 
    ExePath(szExe, chDIMOF(szExe));
@@ -170,10 +177,11 @@ BOOL MdAssoc_Unregister(void) {
    StringCchPrintfW(szKey, chDIMOF(szKey), CLASSES L"Applications\\%s",
       PathFindFileNameW(szExe));
    SHDeleteKeyW(HKEY_CURRENT_USER, szKey);
-   SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_ROOT);
+   SHDeleteKeyW(HKEY_CURRENT_USER, REG_SETTINGS);
 
    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
    return(TRUE);
+#endif
 }
 
 

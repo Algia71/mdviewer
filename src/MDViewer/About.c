@@ -18,13 +18,13 @@ Purpose: "About MD Viewer" box: a banner with the icon and the program name,
 #include <uxtheme.h>
 #include "DarkMode.h"
 #include "Resource.h"
+#include "Settings.h"
 
 
 ///////////////////////////////////////////////////////////////////////////////
 
 
-#define APP_NAME      L"MD Viewer"
-#define APP_VERSION   L"1.0"
+#define APP_VERSION   L"2.0"
 #define APP_URL       L"https://github.com/Algia71/mdviewer"
 #define REG_WINNT     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 
