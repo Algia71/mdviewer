@@ -19,6 +19,12 @@ Purpose: The frame: a top-level window with its tabs in the title bar, each
 BOOL Frame_Init(HINSTANCE hinst);             // classes, theme, accelerators
 BOOL Frame_TranslateMessage(MSG* pmsg);       // the tab keys
 
+// The start of the program. With fSession, the windows and tabs that were
+// open when it last ended come back first (and this process keeps the session
+// from now on), then the files. A new window with the welcome page if that
+// leaves nothing to show.
+void Frame_Start(PCWSTR pszzFiles, BOOL fSession);
+
 // Opens files in tabs (full paths, each one ending with a 0, then a final 0)
 // of the window used last, or shows the tab that already has the file. With
 // no file: a new window with the welcome page.

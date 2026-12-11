@@ -103,6 +103,9 @@ PFRAME Frame_First(void);
 PFRAME Frame_FromHwnd(HWND hwnd);      // NULL if it is not a frame
 PFRAME Frame_FromView(PVIEW pv, int* piTab);
 PFRAME Frame_Create(void);             // hidden, without tabs
+// Places a new frame like pfLike or, without it, where the last window was
+// closed; returns how to show it
+int    Frame_PlaceWindow(PFRAME pf, PFRAME pfLike);
 
 // Moves a view to a tab of a frame (not yet active), or out of it
 BOOL   Frame_AttachView(PFRAME pf, PVIEW pv, int iTab);
@@ -121,6 +124,17 @@ void   Frame_ToFront(PFRAME pf);
 void   TabDrag_Run(PFRAME pf, int iTab, POINT ptDown, POINT ptNow);
 BOOL   TabDrag_IsActive(void);
 void   TabDrag_OnMoving(HWND hwnd);    // WM_MOVING of a frame
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Session.c
+
+
+void   Session_Restore(void);          // at the start; kept from then on
+void   Session_Changed(void);          // saved a moment later
+void   Session_OnClosing(void);        // WM_CLOSE of a frame
+void   Session_OnClose(PFRAME pf);     // WM_DESTROY of a frame
+void   Session_OnEnd(void);            // Windows ends: saved, nothing after
 
 
 //////////////////////////////// End of File //////////////////////////////////

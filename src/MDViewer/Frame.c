@@ -15,6 +15,9 @@ Purpose: The frame (see Frame.h): its window, its tabs and their commands.
          The two arrows on the left go back and forward in the active tab
          (the view has their keys).
 
+         The windows and their tabs come back when the program starts again
+         (Session.c).
+
          The client area covers the caption, so the tabs take the place of
          the title; the other three sides of the standard window frame stay,
          and with them its shadow, resizing and snapping.
@@ -279,6 +282,7 @@ static void Frame_UpdateLabels(PFRAME pf) {
       SetWindowTextW(pf->hwnd, sz);
    }
    TabStrip_Invalidate(pf);
+   Session_Changed();
 }
 
 
@@ -365,6 +369,7 @@ void Frame_MoveTab(PFRAME pf, int iFrom, int iTo) {
    pf->pTabs[iTo] = tab;
    Frame_FromView(pvActive, &pf->iActive);
    TabStrip_Layout(pf, TRUE);
+   Session_Changed();
 }
 
 
@@ -482,9 +487,8 @@ static void Frame_CloseTabKey(PFRAME pf) {
 // Windows
 
 
-// Like pfLike or, without it, where the last window was closed; cascaded
-// over the windows already there. Returns how to show it.
-static int Frame_PlaceWindow(PFRAME pf, PFRAME pfLike) {
+// Cascaded over the windows already there
+int Frame_PlaceWindow(PFRAME pf, PFRAME pfLike) {
 
    WINDOWPLACEMENT wp = { sizeof(wp) };
    DWORD cb = sizeof(wp);
@@ -667,6 +671,15 @@ static void Frame_OpenFile(PCWSTR pszPath) {
 }
 
 
+void Frame_Start(PCWSTR pszzFiles, BOOL fSession) {
+
+   if (fSession)
+      Session_Restore();
+   if (*pszzFiles != 0 || s_pfFirst == NULL)
+      Frame_OpenFiles(pszzFiles);
+}
+
+
 void Frame_OpenFiles(PCWSTR pszzFiles) {
 
    if (*pszzFiles == 0)
@@ -737,6 +750,7 @@ static void Frame_OnDestroy(HWND hwnd) {
 
    PFRAME pf = GetFrame(hwnd);
    KillTimer(hwnd, TIMER_STRIP);
+   Session_OnClose(pf);
    if (pf->cTabs > 0) {                // not one that a drag left empty
       WINDOWPLACEMENT wp = { sizeof(wp) };
       if (GetWindowPlacement(hwnd, &wp))
@@ -1102,6 +1116,7 @@ static void Frame_OnMouseWheel(HWND hwnd, int xPos, int yPos, int zDelta,
 static void Frame_OnSize(HWND hwnd, UINT state, int cx, int cy) {
 
    PFRAME pf = GetFrame(hwnd);
+   Session_Changed();                  // maximized, restored, minimized
    if (state == SIZE_MINIMIZED || cx <= 0 || cy <= 0)
       return;
    pf->cx = cx;
@@ -1372,8 +1387,10 @@ static LRESULT WINAPI Frame_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
 
    case WM_ACTIVATE:
       pf->fActive = (LOWORD(wParam) != WA_INACTIVE);
-      if (pf->fActive && pf->cTabs > 0)
+      if (pf->fActive && pf->cTabs > 0) {
          Frame_LinkFirst(pf);
+         Session_Changed();
+      }
       TabStrip_Invalidate(pf);
       break;
 
@@ -1387,7 +1404,17 @@ static LRESULT WINAPI Frame_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam,
          MessageBeep(MB_OK);           // a dialog is open on it
          return(0);
       }
+      Session_OnClosing();
       break;
+
+   case WM_MOVE:                       // and WM_SIZE (Frame_OnSize)
+      Session_Changed();
+      break;
+
+   case WM_ENDSESSION:                 // the process ends after it
+      if (wParam)
+         Session_OnEnd();
+      return(0);
 
    case WM_ERASEBKGND:
       return(TRUE);

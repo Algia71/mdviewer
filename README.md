@@ -15,6 +15,7 @@ The program is not digitally signed, so the first time Windows may say *Windows 
 ## Features
 
 - **Tabs:** every file opens in a tab, in the window used last. Drag a tab to reorder it, pull it out to get a new window, or drop it on the tabs of another window. Right-click a tab for more: duplicate, move to a new window, close the others.
+- **Sessions:** when MD Viewer starts again, it reopens the windows and tabs that were open when it was closed, each document where you left it.
 - **Markdown:** CommonMark with the GitHub extensions: tables with alignment, task lists, strikethrough and autolinks. Code blocks get syntax coloring, and local images are shown.
 - **Light and dark theme:** follows the Windows setting; Ctrl+T switches it.
 - **Links:** to headings, to other Markdown files and to web pages. Ctrl+click opens a Markdown file in a new tab, Shift+click in a new window, and the two arrows in the title bar go back and forward.
@@ -83,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File tools\LoadTest.ps1
 
 ## Settings
 
-The settings (window position, zoom, theme and recent files) are kept in `HKEY_CURRENT_USER\Software\MDViewer`, and the file association in `HKEY_CURRENT_USER\Software\Classes`.
+The settings (window position, zoom, theme, recent files and the last session) are kept in `HKEY_CURRENT_USER\Software\MDViewer`, and the file association in `HKEY_CURRENT_USER\Software\Classes`.
 
 ## Project structure
 
@@ -110,6 +111,7 @@ src/
     TabDrag.c          dragging tabs inside and between windows
     View.c             document view of a tab: keys, mouse, navigation
     Settings.c         settings in the registry, recent files
+    Session.c          the windows and tabs that reopen at the next start
     FindBar.c          floating find bar
     Print.c            printing
     About.c            About box

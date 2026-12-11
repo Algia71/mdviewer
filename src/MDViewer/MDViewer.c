@@ -5,7 +5,9 @@ Purpose: Program start. One process shows all the windows, so that a tab can
          move from one to another: when MD Viewer is already running, a new
          process only tells it what to open and ends.
 
-         MDViewer.exe [file...]       opens the files, or a new window
+         MDViewer.exe [file...]       opens the files, or a new window; the
+                                      first one also reopens the windows
+                                      open when it last ended
          MDViewer.exe /register       file association (see MdAssoc.h)
          MDViewer.exe /unregister
          MDViewer.exe /separate ...   in a process of its own (load test)
@@ -212,7 +214,7 @@ int WINAPI wWinMain(HINSTANCE hinstExe, HINSTANCE hinstPrev, PWSTR pszCmdLine,
    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
    if (Frame_Init(hinstExe)) {
       HWND hwndServer = fServer ? Server_Create(hinstExe) : NULL;
-      Frame_OpenFiles(pszzFiles);
+      Frame_Start(pszzFiles, fServer);   // the server keeps the session
 
       MSG msg;
       while ((Frame_Any() || Server_HasFiles(hwndServer)) &&

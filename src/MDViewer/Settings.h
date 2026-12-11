@@ -2,7 +2,7 @@
 Module:  Settings.h
 Notices: MD Viewer
 Purpose: Program name, per-user settings (HKCU\Software\MDViewer) and the
-         list of the recently opened files.
+         list of the recently opened files. The session is in Session.c.
 ******************************************************************************/
 
 
